@@ -10,7 +10,7 @@ export function registerHealthRoutes(
   router: Router,
   pool: Pick<DatabasePool, 'checkReadiness'>
 ): void {
-  router.get('/health/live', async (ctx) => {
+  router.get('/health/live', (ctx) => {
     sendJson(ctx.res, 200, {
       status: 'alive',
       service: 'payflow-payment-engine',

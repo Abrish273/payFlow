@@ -1,6 +1,5 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import swaggerUiDist from 'swagger-ui-dist';
 import YAML from 'yaml';
 import { NotFoundError } from '../../shared/errors';
 import type { Router } from './router';
@@ -55,13 +54,15 @@ export async function registerDocsRoutes(
 ): Promise<void> {
   const rawYaml = await fs.readFile(openApiYamlPath, 'utf8');
   const openApiSpec = YAML.parse(rawYaml) as Record<string, unknown>;
-  const swaggerAssetDir = swaggerUiDist.getAbsolutePath();
+  const swaggerAssetDir = path.dirname(
+    require.resolve('swagger-ui-dist/package.json')
+  );
 
-  router.get('/openapi.json', async (ctx) => {
+  router.get('/openapi.json', (ctx) => {
     sendJson(ctx.res, 200, openApiSpec);
   });
 
-  router.get('/docs', async (ctx) => {
+  router.get('/docs', (ctx) => {
     ctx.res.statusCode = 200;
     ctx.res.setHeader('Content-Type', 'text/html; charset=utf-8');
     ctx.res.setHeader('Content-Length', Buffer.byteLength(SWAGGER_HTML));

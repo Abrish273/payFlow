@@ -40,8 +40,13 @@ export function authenticateAdmin(
   options: Omit<JwtVerificationOptions, 'nowSeconds'>
 ): Middleware {
   return async (ctx, next) => {
-    const rawHeader = ctx.headers.authorization;
-    const authHeader = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+    const rawHeader: unknown = ctx.headers['authorization'];
+    const authHeader =
+      typeof rawHeader === 'string'
+        ? rawHeader
+        : Array.isArray(rawHeader) && typeof rawHeader[0] === 'string'
+          ? rawHeader[0]
+          : undefined;
 
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       throw new UnauthorizedError('Missing Bearer authorization header');

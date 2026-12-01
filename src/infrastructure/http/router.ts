@@ -33,7 +33,7 @@ export type Middleware = (
   next: () => Promise<void>
 ) => Promise<void>;
 
-export type RouteHandler = (ctx: RequestContext) => Promise<void>;
+export type RouteHandler = (ctx: RequestContext) => Promise<void> | void;
 
 export interface RouteDefinition {
   readonly method: HttpMethod;

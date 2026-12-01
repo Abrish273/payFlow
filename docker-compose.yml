@@ -1,0 +1,59 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: payflow
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_dev_password
+    ports:
+      - '5432:5432'
+    volumes:
+      - payflow_pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d payflow']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ['node', 'dist/infrastructure/database/migrate-cli.js']
+    environment:
+      NODE_ENV: development
+      HOST: 0.0.0.0
+      PORT: 3000
+      DATABASE_URL: postgres://payflow_app:payflow_app_dev@postgres:5432/payflow
+      MIGRATION_DATABASE_URL: postgres://payflow_migrator:payflow_migrator_dev@postgres:5432/payflow
+      JWT_SECRET: local-compose-jwt-secret-change-in-production-32
+      REQUEST_TIMEOUT_MS: 10000
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - '3000:3000'
+    environment:
+      NODE_ENV: development
+      HOST: 0.0.0.0
+      PORT: 3000
+      LOG_LEVEL: info
+      DATABASE_URL: postgres://payflow_app:payflow_app_dev@postgres:5432/payflow
+      JWT_SECRET: local-compose-jwt-secret-change-in-production-32
+      REQUEST_TIMEOUT_MS: 10000
+      DOCS_ENABLED: 'true'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  payflow_pgdata:

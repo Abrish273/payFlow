@@ -7,6 +7,9 @@ info:
     Foundation release (v0.1.0) providing health checks, structured error envelopes,
     Joi validation, and authentication primitives. Protected payment endpoints
     arrive in v1.0.0.
+  license:
+    name: MIT
+    identifier: MIT
 servers:
   - url: http://127.0.0.1:3000
     description: Local development server
@@ -16,6 +19,7 @@ paths:
       operationId: liveness
       summary: Process liveness probe
       description: Returns 200 when the Node.js HTTP process is alive. Does not depend on PostgreSQL.
+      security: []
       tags:
         - Health
       responses:
@@ -30,11 +34,18 @@ paths:
                 service: payflow-payment-engine
                 version: 0.1.0
                 timestamp: '2026-12-01T12:00:00.000Z'
+        '429':
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /health/ready:
     get:
       operationId: readiness
       summary: Database readiness probe
       description: Verifies PostgreSQL connectivity with a lightweight query. Returns 503 when unavailable.
+      security: []
       tags:
         - Health
       responses:
@@ -49,6 +60,12 @@ paths:
                 checks:
                   database: up
                 timestamp: '2026-12-01T12:00:00.000Z'
+        '429':
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '503':
           description: Not ready
           content:
