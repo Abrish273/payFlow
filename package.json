@@ -1,0 +1,39 @@
+{
+  "name": "payflow-payment-engine",
+  "version": "0.1.0",
+  "description": "PayFlow Payment Engine - Application Foundation",
+  "private": true,
+  "engines": {
+    "node": ">=20.19.0 <21.0.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "dev": "tsx watch src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint \"src/**/*.ts\" \"tests/**/*.ts\"",
+    "migrate": "tsx src/infrastructure/database/migrate-cli.ts",
+    "openapi:lint": "redocly lint docs/openapi.yaml",
+    "test": "npm run test:unit && npm run test:integration",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration"
+  },
+  "dependencies": {
+    "joi": "17.13.3",
+    "pg": "8.13.1",
+    "swagger-ui-dist": "5.18.2",
+    "yaml": "2.6.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.17.0",
+    "@redocly/cli": "1.25.11",
+    "@types/node": "20.17.10",
+    "@types/pg": "8.11.10",
+    "eslint": "9.17.0",
+    "tsx": "4.19.2",
+    "typescript": "5.7.2",
+    "typescript-eslint": "8.18.1",
+    "vitest": "2.1.8"
+  }
+}
