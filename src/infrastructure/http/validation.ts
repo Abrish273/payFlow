@@ -27,7 +27,7 @@ export function validateWithJoi<T>(
   const allowUnknown = source === 'headers';
   const result = schema.validate(value, {
     abortEarly: false,
-    convert: true,
+    ...(source === 'body' ? {} : { convert: true }),
     allowUnknown
   });
 

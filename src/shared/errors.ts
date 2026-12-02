@@ -4,6 +4,7 @@ export type ErrorCode =
   | 'FORBIDDEN'
   | 'NOT_FOUND'
   | 'METHOD_NOT_ALLOWED'
+  | 'CONFLICT'
   | 'PAYLOAD_TOO_LARGE'
   | 'UNSUPPORTED_MEDIA_TYPE'
   | 'RATE_LIMIT_EXCEEDED'
@@ -90,6 +91,12 @@ export class NotFoundError extends AppError {
 export class MethodNotAllowedError extends AppError {
   constructor(message = 'Method not allowed') {
     super(405, 'METHOD_NOT_ALLOWED', message, { expose: true });
+  }
+}
+
+export class ConflictError extends AppError {
+  constructor(message = 'Resource conflict') {
+    super(409, 'CONFLICT', message, { expose: true });
   }
 }
 
