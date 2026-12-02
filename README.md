@@ -6,12 +6,13 @@
 PayFlow is a merchant-scoped, locally simulated payment engine built with Node.js 20, TypeScript, native `node:http`, PostgreSQL (`pg`), Joi, and OpenAPI 3.1 / Swagger UI.
 
 Core capabilities in `v1.0.0`:
-- **Merchant Provisioning & Tenant Isolation** (`src/modules/merchants/`, `src/modules/auth/`): Controlled CLI provisioning (`npm run provision`), SHA-256 hashed `X-API-Key` credentials (`pf_<env>_<prefix>_<secret>`), granular scopes, and strict merchant-scoped queries.
+- **Merchant Provisioning, Lifecycle & Tenant Isolation** (`src/modules/merchants/`, `src/modules/auth/`): Controlled CLI provisioning (`npm run provision` with `--env` and `--scopes`), merchant status transitions (`ACTIVE` / `SUSPENDED`), API key revocation, SHA-256 hashed `X-API-Key` credentials (`pf_<env>_<prefix>_<secret>`), granular scopes, and strict merchant-scoped queries.
+- **Layered Service & Repository Architecture**: Services own ACID transaction boundaries and domain invariants (`payment.service.ts`, `ledger.service.ts`, `merchant.service.ts`), while transaction-scoped repositories (`*.repository.ts`) share a single `PoolClient` without issuing independent commits.
 - **Payment Lifecycle & Deterministic Simulation** (`src/modules/payments/`): `CREATED -> PROCESSING -> SUCCEEDED | FAILED` and `CREATED -> CANCELLED`, enforced in both application services and PostgreSQL triggers.
 - **Atomic Idempotency** (`src/modules/idempotency/`): Database-enforced `UNIQUE (merchant_id, operation, idempotency_key)` with canonical SHA-256 payload fingerprinting (`201` replay with `X-Idempotent-Replayed: true`, or `409 Conflict` on payload mismatch).
 - **Double-Entry Ledger Accounting** (`src/modules/ledger/`, `src/modules/transactions/`): `ETB` integer minor units (`BIGINT`), `PROVIDER_CLEARING` (debit) and `MERCHANT_PAYABLE` (credit) postings, deferred balance constraint triggers, deterministic row locking, and append-only immutability triggers.
 - **Transaction-Scoped Audit Trail** (`src/modules/audit/`): Append-only `audit_logs` correlated with `X-Request-Id` inside the same ACID transaction.
-- **HTTP Pipeline & Config** (`src/infrastructure/`, `src/config/env.ts`): Fail-fast Joi config, bounded JSON parsing (`413`/`415`), request deadlines (`408`), rate limiting (`429`), structured JSON logging with redaction, and Swagger UI (`/docs`).
+- **HTTP Pipeline & Config** (`src/infrastructure/`, `src/config/`): Fail-fast Joi config, dynamic `package.json` service metadata (`metadata.ts`), bounded JSON parsing (`413`/`415`), request deadlines (`408`), rate limiting (`429`), structured JSON logging with redaction, and Swagger UI (`/docs`).
 
 ## Endpoints (`v1.0.0`)
 | Method | Path | Auth / Scope | Purpose |
@@ -56,7 +57,8 @@ docker compose up --build
 
 3. Provision a merchant, API key, and `ETB` payable ledger account:
    ```bash
-   npm run provision -- --name "Acme Ethiopia"
+   npm run provision -- --name "Acme Ethiopia" --env test
+   # Optional custom scopes: --scopes payments:write,payments:read,transactions:read,accounts:read
    ```
    Save the printed `apiKey` and `payableAccountId`.
 
@@ -112,6 +114,8 @@ export ACCOUNT_ID="<printed-payable-account-id>"
      *(Set `TEST_DATABASE_URL` to target a specific PostgreSQL database for integration tests.)*
 
 ## Documentation
+- Core Engine Spec: [PayFlow_v1.0.0_Core_Payment_Engine.md](docs/PayFlow_v1.0.0_Core_Payment_Engine.md)
+- SQL Migrations: `migrations/001_init_foundation.sql` through `migrations/003_remove_static_foundation_data.sql`
 - Architecture Reference: [ARC-01-10-core-payment-engine.md](docs/arc/ARC-01-10-core-payment-engine.md)
 - Architecture Decision Records: `docs/adr/ADR-001` through `ADR-009`, `ADR-016`, `ADR-017`
 - OpenAPI Specification: [docs/openapi.yaml](docs/openapi.yaml)
