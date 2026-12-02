@@ -1,18 +1,56 @@
 openapi: 3.1.0
 info:
-  title: PayFlow API
+  title: PayFlow Core Payment Engine API
   version: 1.0.0
-  summary: PayFlow Payment Engine - Core Payment Engine
-  description: >
-    Core Payment Engine (v1.0.0) providing merchant-scoped payment lifecycle
+  summary: Merchant-scoped payment engine with atomic double-entry accounting
+  description: |
+    Core Payment Engine (`v1.0.0`) providing merchant-scoped payment lifecycle
     management, deterministic local simulation, idempotent creation, immutable
-    financial transactions, and double-entry ledger accounting in ETB minor units.
+    financial transactions, and double-entry ledger accounting in **ETB minor units**.
+
+    ### Authentication & Scopes
+    All `/api/v1/*` endpoints require a merchant API key passed in the `X-API-Key` header
+    (`pf_<env>_<prefix>_<secret>`), provisioned via `npm run provision`.
+    - `payments:write` — Create and cancel payments
+    - `payments:read` — List and retrieve payments
+    - `transactions:read` — List and retrieve financial transactions
+    - `accounts:read` — List ledger accounts, balances, and entries
+
+    ### Money & Currency
+    - All monetary amounts are **positive safe integers** in **ETB minor units** (e.g. `100000` = ETB 1,000.00).
+    - Floating-point numbers and numeric strings are rejected (`convert: false`).
+
+    ### Idempotency (`POST /api/v1/payments`)
+    - Supply a unique `Idempotency-Key` header per merchant and operation.
+    - Replaying the exact same key and canonical payload returns `201` with `X-Idempotent-Replayed: true`.
+    - Reusing a key with a different payload returns `409 Conflict`.
+
+    ### Deterministic Local Simulation
+    - Standard `reference` (e.g. `order-001`) -> `SUCCEEDED` (posts balanced debit/credit journal)
+    - `FAIL_*` (e.g. `FAIL_order-002`) -> `FAILED` (records failed transaction, no receipt journal)
+    - `DEFER_*` (e.g. `DEFER_order-003`) -> remains `CREATED` (eligible for `POST /api/v1/payments/{id}/cancel`)
+
+    ### Correlation & Rate Limiting
+    - Every response includes `X-Request-Id` and rate-limit headers (`X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`).
+  contact:
+    name: PayFlow Engineering
   license:
     name: MIT
     identifier: MIT
 servers:
   - url: http://127.0.0.1:3000
     description: Local development server
+  - url: /
+    description: Current host
+tags:
+  - name: Health
+    description: Process liveness and PostgreSQL readiness probes
+  - name: Payments
+    description: Merchant-scoped payment creation, retrieval, and cancellation
+  - name: Transactions
+    description: Immutable financial operation records
+  - name: Ledger
+    description: Double-entry ledger accounts, derived balances, and postings
 paths:
   /health/live:
     get:
@@ -75,14 +113,31 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CreatePaymentRequest'
-            example:
-              amount: 10000
-              currency: ETB
-              reference: order-001
+            examples:
+              succeeded:
+                summary: Successful payment (posts receipt journal)
+                value:
+                  amount: 100000
+                  currency: ETB
+                  reference: order-001
+              deferred:
+                summary: Deferred payment (remains CREATED for cancellation)
+                value:
+                  amount: 50000
+                  currency: ETB
+                  reference: DEFER_order-002
+              failed:
+                summary: Simulated decline (transitions to FAILED)
+                value:
+                  amount: 25000
+                  currency: ETB
+                  reference: FAIL_order-003
       responses:
         '201':
           description: Payment created (or replayed idempotently)
           headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
             X-Idempotent-Replayed:
               description: Present and set to 'true' when the response was replayed from idempotency storage.
               schema:
@@ -92,6 +147,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Payment'
+              example:
+                id: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d
+                merchantId: 3f2504e0-4f89-41d3-9a0c-0305e82c3301
+                amount: 100000
+                currency: ETB
+                reference: order-001
+                status: SUCCEEDED
+                failureCode: null
+                failureMessage: null
+                transactionId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                createdAt: '2026-12-02T12:00:00.000Z'
+                updatedAt: '2026-12-02T12:00:00.000Z'
         '400':
           $ref: '#/components/responses/ValidationError'
         '401':
@@ -327,6 +394,11 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
 components:
+  headers:
+    RequestId:
+      description: Request correlation identifier echoed from X-Request-Id or generated by the server
+      schema:
+        type: string
   securitySchemes:
     MerchantKey:
       type: apiKey
@@ -380,40 +452,91 @@ components:
   responses:
     ValidationError:
       description: Invalid request input
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Request validation failed
+              requestId: req-12345
+              details:
+                - field: amount
+                  message: '"amount" must be a safe number'
     Unauthorized:
       description: Missing or invalid credentials
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: Missing X-API-Key header
+              requestId: req-12345
     Forbidden:
       description: Insufficient permissions
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: FORBIDDEN
+              message: 'Missing required scope: payments:write'
+              requestId: req-12345
     NotFound:
       description: Resource not found
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: NOT_FOUND
+              message: Payment not found
+              requestId: req-12345
     Conflict:
       description: Conflict with current resource state or idempotency payload mismatch
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: CONFLICT
+              message: Idempotency-Key was already used with a different request payload
+              requestId: req-12345
     RateLimited:
       description: Rate limit exceeded
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            error:
+              code: RATE_LIMIT_EXCEEDED
+              message: Rate limit exceeded
+              requestId: req-12345
   schemas:
     CreatePaymentRequest:
       type: object

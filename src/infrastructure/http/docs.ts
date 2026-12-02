@@ -17,8 +17,17 @@ const SWAGGER_HTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>PayFlow API Documentation</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PayFlow API Documentation (v1.0.0)</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/docs/assets/favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="/docs/assets/favicon-16x16.png" />
   <link rel="stylesheet" href="/docs/assets/swagger-ui.css" />
+  <style>
+    body { margin: 0; background: #fafafa; }
+    .swagger-ui .topbar { background-color: #0f172a; padding: 10px 0; }
+    .swagger-ui .topbar .download-url-wrapper .select-label select { border-color: #334155; }
+    .swagger-ui .info .title { color: #0f172a; }
+  </style>
 </head>
 <body>
   <div id="swagger-ui"></div>
@@ -29,6 +38,14 @@ const SWAGGER_HTML = `<!DOCTYPE html>
       window.ui = SwaggerUIBundle({
         url: '/openapi.json',
         dom_id: '#swagger-ui',
+        deepLinking: true,
+        displayRequestDuration: true,
+        docExpansion: 'list',
+        filter: true,
+        persistAuthorization: true,
+        tryItOutEnabled: true,
+        defaultModelsExpandDepth: 1,
+        defaultModelExpandDepth: 2,
         presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
         layout: 'StandaloneLayout'
       });
