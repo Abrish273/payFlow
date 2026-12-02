@@ -1,12 +1,12 @@
 openapi: 3.1.0
 info:
   title: PayFlow API
-  version: 0.1.0
-  summary: PayFlow Payment Engine - Application Foundation
+  version: 1.0.0
+  summary: PayFlow Payment Engine - Core Payment Engine
   description: >
-    Foundation release (v0.1.0) providing health checks, structured error envelopes,
-    Joi validation, and authentication primitives. Protected payment endpoints
-    arrive in v1.0.0.
+    Core Payment Engine (v1.0.0) providing merchant-scoped payment lifecycle
+    management, deterministic local simulation, idempotent creation, immutable
+    financial transactions, and double-entry ledger accounting in ETB minor units.
   license:
     name: MIT
     identifier: MIT
@@ -29,17 +29,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LivenessResponse'
-              example:
-                status: alive
-                service: payflow-payment-engine
-                version: 0.1.0
-                timestamp: '2026-12-01T12:00:00.000Z'
         '429':
-          description: Rate limit exceeded
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorEnvelope'
+          $ref: '#/components/responses/RateLimited'
   /health/ready:
     get:
       operationId: readiness
@@ -55,28 +46,286 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReadinessResponse'
-              example:
-                status: ready
-                checks:
-                  database: up
-                timestamp: '2026-12-01T12:00:00.000Z'
         '429':
-          description: Rate limit exceeded
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorEnvelope'
+          $ref: '#/components/responses/RateLimited'
         '503':
           description: Not ready
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
-              example:
-                error:
-                  code: SERVICE_UNAVAILABLE
-                  message: Database is unavailable
-                  requestId: 7f2c9d1b-4c6e-4f0b-9e8d-1234567890ab
+  /api/v1/payments:
+    post:
+      operationId: createPayment
+      summary: Create and process a payment
+      description: >
+        Creates a merchant-scoped payment in ETB minor units with atomic idempotency.
+        Replaying the same Idempotency-Key and canonical payload returns the stored
+        response with X-Idempotent-Replayed: true. Reusing the key with a different
+        payload returns 409 Conflict.
+      security:
+        - MerchantKey: []
+      tags:
+        - Payments
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePaymentRequest'
+            example:
+              amount: 10000
+              currency: ETB
+              reference: order-001
+      responses:
+        '201':
+          description: Payment created (or replayed idempotently)
+          headers:
+            X-Idempotent-Replayed:
+              description: Present and set to 'true' when the response was replayed from idempotency storage.
+              schema:
+                type: string
+                enum: ['true']
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    get:
+      operationId: listPayments
+      summary: List merchant payments
+      description: Returns a paginated list of payments belonging to the authenticated merchant.
+      security:
+        - MerchantKey: []
+      tags:
+        - Payments
+      parameters:
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+      responses:
+        '200':
+          description: Paginated list of payments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPayments'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/payments/{id}:
+    get:
+      operationId: getPayment
+      summary: Get payment by ID
+      description: Retrieves a single payment owned by the authenticated merchant.
+      security:
+        - MerchantKey: []
+      tags:
+        - Payments
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Payment details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/payments/{id}/cancel:
+    post:
+      operationId: cancelPayment
+      summary: Cancel a payment in CREATED state
+      description: Transitions a payment from CREATED to CANCELLED. Returns 409 if the payment is already processing or in a terminal state.
+      security:
+        - MerchantKey: []
+      tags:
+        - Payments
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Payment cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/transactions:
+    get:
+      operationId: listTransactions
+      summary: List merchant transactions
+      description: Returns a paginated list of immutable financial transactions for the authenticated merchant.
+      security:
+        - MerchantKey: []
+      tags:
+        - Transactions
+      parameters:
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+      responses:
+        '200':
+          description: Paginated list of transactions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTransactions'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/transactions/{id}:
+    get:
+      operationId: getTransaction
+      summary: Get transaction by ID
+      description: Retrieves a single financial transaction owned by the authenticated merchant.
+      security:
+        - MerchantKey: []
+      tags:
+        - Transactions
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Transaction details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/accounts:
+    get:
+      operationId: listAccounts
+      summary: List merchant ledger accounts
+      description: Returns a paginated list of ledger accounts owned by the authenticated merchant.
+      security:
+        - MerchantKey: []
+      tags:
+        - Ledger
+      parameters:
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+      responses:
+        '200':
+          description: Paginated list of ledger accounts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAccounts'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/accounts/{id}/balance:
+    get:
+      operationId: getAccountBalance
+      summary: Get ledger account balance
+      description: Computes the current balance of a merchant-owned ledger account from posted ledger entries.
+      security:
+        - MerchantKey: []
+      tags:
+        - Ledger
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Derived account balance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountBalance'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /api/v1/accounts/{id}/entries:
+    get:
+      operationId: listAccountEntries
+      summary: List ledger entries for an account
+      description: Returns a paginated list of immutable double-entry postings for a merchant-owned ledger account.
+      security:
+        - MerchantKey: []
+      tags:
+        - Ledger
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/LimitParam'
+        - $ref: '#/components/parameters/OffsetParam'
+      responses:
+        '200':
+          description: Paginated list of ledger entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedLedgerEntries'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
 components:
   securitySchemes:
     MerchantKey:
@@ -89,7 +338,389 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: HS256 Admin JWT with issuer, audience, and expiration claims
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Unique client-generated key per merchant and operation. Must not be blank.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+        pattern: '^\S(.*\S)?$'
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      description: UUID v4 resource identifier
+      schema:
+        type: string
+        format: uuid
+    LimitParam:
+      name: limit
+      in: query
+      required: false
+      description: Maximum number of items to return (1-100)
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    OffsetParam:
+      name: offset
+      in: query
+      required: false
+      description: Number of items to skip
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 100000
+        default: 0
+  responses:
+    ValidationError:
+      description: Invalid request input
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: Missing or invalid credentials
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Forbidden:
+      description: Insufficient permissions
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Conflict:
+      description: Conflict with current resource state or idempotency payload mismatch
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    RateLimited:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
   schemas:
+    CreatePaymentRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - amount
+        - currency
+        - reference
+      properties:
+        amount:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+          description: Payment amount in ETB minor units (positive safe integer)
+        currency:
+          type: string
+          enum:
+            - ETB
+        reference:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: '^\S(.*\S)?$'
+          description: Merchant reference without leading or trailing whitespace
+    Payment:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchantId
+        - amount
+        - currency
+        - reference
+        - status
+        - failureCode
+        - failureMessage
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchantId:
+          type: string
+          format: uuid
+        amount:
+          type: integer
+          minimum: 1
+        currency:
+          type: string
+          enum:
+            - ETB
+        reference:
+          type: string
+        status:
+          type: string
+          enum:
+            - CREATED
+            - PROCESSING
+            - SUCCEEDED
+            - FAILED
+            - CANCELLED
+        failureCode:
+          type:
+            - string
+            - 'null'
+        failureMessage:
+          type:
+            - string
+            - 'null'
+        transactionId:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    Transaction:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - paymentId
+        - merchantId
+        - operationType
+        - reference
+        - amount
+        - currency
+        - status
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        paymentId:
+          type: string
+          format: uuid
+        merchantId:
+          type: string
+          format: uuid
+        operationType:
+          type: string
+          enum:
+            - PAYMENT_RECEIPT
+        reference:
+          type: string
+        amount:
+          type: integer
+          minimum: 1
+        currency:
+          type: string
+          enum:
+            - ETB
+        status:
+          type: string
+          enum:
+            - SUCCEEDED
+            - FAILED
+        createdAt:
+          type: string
+          format: date-time
+    LedgerAccount:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - merchantId
+        - ownerType
+        - accountType
+        - currency
+        - accountCode
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchantId:
+          type:
+            - string
+            - 'null'
+          format: uuid
+        ownerType:
+          type: string
+          enum:
+            - SYSTEM
+            - MERCHANT
+        accountType:
+          type: string
+          enum:
+            - PROVIDER_CLEARING
+            - MERCHANT_PAYABLE
+        currency:
+          type: string
+          enum:
+            - ETB
+        accountCode:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    AccountBalance:
+      type: object
+      additionalProperties: false
+      required:
+        - accountId
+        - accountCode
+        - accountType
+        - currency
+        - debitsTotal
+        - creditsTotal
+        - balance
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        accountCode:
+          type: string
+        accountType:
+          type: string
+          enum:
+            - PROVIDER_CLEARING
+            - MERCHANT_PAYABLE
+        currency:
+          type: string
+          enum:
+            - ETB
+        debitsTotal:
+          type: integer
+          minimum: 0
+        creditsTotal:
+          type: integer
+          minimum: 0
+        balance:
+          type: integer
+    LedgerEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - journalEntryId
+        - accountId
+        - amount
+        - direction
+        - currency
+        - description
+        - postedAt
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        journalEntryId:
+          type: string
+          format: uuid
+        accountId:
+          type: string
+          format: uuid
+        amount:
+          type: integer
+          minimum: 1
+        direction:
+          type: string
+          enum:
+            - DEBIT
+            - CREDIT
+        currency:
+          type: string
+          enum:
+            - ETB
+        description:
+          type: string
+        postedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+    PaginationMeta:
+      type: object
+      additionalProperties: false
+      required:
+        - limit
+        - offset
+        - total
+      properties:
+        limit:
+          type: integer
+        offset:
+          type: integer
+        total:
+          type: integer
+    PaginatedPayments:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - pagination
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Payment'
+        pagination:
+          $ref: '#/components/schemas/PaginationMeta'
+    PaginatedTransactions:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - pagination
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Transaction'
+        pagination:
+          $ref: '#/components/schemas/PaginationMeta'
+    PaginatedAccounts:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - pagination
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/LedgerAccount'
+        pagination:
+          $ref: '#/components/schemas/PaginationMeta'
+    PaginatedLedgerEntries:
+      type: object
+      additionalProperties: false
+      required:
+        - data
+        - pagination
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/LedgerEntry'
+        pagination:
+          $ref: '#/components/schemas/PaginationMeta'
     LivenessResponse:
       type: object
       additionalProperties: false
@@ -167,6 +798,7 @@ components:
                 - FORBIDDEN
                 - NOT_FOUND
                 - METHOD_NOT_ALLOWED
+                - CONFLICT
                 - PAYLOAD_TOO_LARGE
                 - UNSUPPORTED_MEDIA_TYPE
                 - RATE_LIMIT_EXCEEDED
