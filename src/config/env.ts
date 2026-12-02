@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import Joi from 'joi';
 
 export type NodeEnv = 'development' | 'test' | 'production';
@@ -74,11 +76,25 @@ const envSchema = Joi.object<ValidatedEnv>({
 }).unknown(true);
 
 /**
+ * Loads .env from the working directory if present, without overwriting existing env vars.
+ */
+function loadDotEnvIfPresent(): void {
+  const envPath = path.resolve(process.cwd(), '.env');
+  if (fs.existsSync(envPath) && typeof process.loadEnvFile === 'function') {
+    process.loadEnvFile(envPath);
+  }
+}
+
+/**
  * Validates environment variables with Joi and returns an immutable allowlisted config.
  * Never includes raw environment values or secrets in thrown error messages.
  */
-export function loadConfig(rawEnv: NodeJS.ProcessEnv = process.env): AppConfig {
-  const result = envSchema.validate(rawEnv, {
+export function loadConfig(rawEnv?: NodeJS.ProcessEnv): AppConfig {
+  if (rawEnv === undefined) {
+    loadDotEnvIfPresent();
+  }
+  const sourceEnv = rawEnv ?? process.env;
+  const result = envSchema.validate(sourceEnv, {
     abortEarly: false,
     convert: true
   });
