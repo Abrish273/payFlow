@@ -1,41 +1,120 @@
 # PayFlow Payment Engine
 
-**Release:** `v0.1.0` (Application Foundation) | **Status:** Implemented & verified (foundation skeleton; payment business logic arrives in `v1.0.0`).
+**Release:** `v1.0.0` (Core Payment Engine) | **Status:** Implemented & verified against PostgreSQL.
 
 ## Overview
-PayFlow v0.1.0 establishes a secure, testable Node.js 20 + TypeScript + native `node:http` + PostgreSQL (`pg`) API foundation with:
-- **Fail-fast Joi configuration** (`src/config/env.ts`) with explicit allowlist and secret-safe startup errors.
-- **Native HTTP pipeline** (`src/infrastructure/http/`) with `X-Request-Id` propagation, bounded JSON body parsing (`413` / `415`), request deadlines (`408`), in-memory rate limiting (`429`), route-level Joi validation, and graceful connection draining.
-- **Structured JSON logging** (`src/infrastructure/logging/logger.ts`) with automatic credential/payload redaction.
-- **Consistent error envelope** (`src/shared/errors.ts`) hiding stack traces and internal details from client responses.
-- **PostgreSQL infrastructure** (`src/infrastructure/database/`) with connection pool limits/timeouts, transactional helper (`withTransaction`), SQL migration runner (`schema_migrations`), and least-privilege role separation (`payflow_migrator` vs `payflow_app`).
-- **Auth primitives** (`src/modules/auth/`) for HS256 admin JWT verification, constant-time merchant API-key verification, tenant context, and scope enforcement.
-- **OpenAPI 3.1 & Swagger UI** (`docs/openapi.yaml`, `/openapi.json`, `/docs`), disabled in `production`.
+PayFlow is a merchant-scoped, locally simulated payment engine built with Node.js 20, TypeScript, native `node:http`, PostgreSQL (`pg`), Joi, and OpenAPI 3.1 / Swagger UI.
 
-## Endpoints (v0.1.0)
-| Method | Path | Purpose |
-|---|---|---|
-| `GET` | `/health/live` | Process liveness (independent of PostgreSQL) |
-| `GET` | `/health/ready` | Database readiness (`200` when up, `503` when unavailable) |
-| `GET` | `/openapi.json` | OpenAPI 3.1.0 specification (when docs enabled) |
-| `GET` | `/docs` | Swagger UI (when docs enabled) |
+Core capabilities in `v1.0.0`:
+- **Merchant Provisioning & Tenant Isolation** (`src/modules/merchants/`, `src/modules/auth/`): Controlled CLI provisioning (`npm run provision`), SHA-256 hashed `X-API-Key` credentials (`pf_<env>_<prefix>_<secret>`), granular scopes, and strict merchant-scoped queries.
+- **Payment Lifecycle & Deterministic Simulation** (`src/modules/payments/`): `CREATED -> PROCESSING -> SUCCEEDED | FAILED` and `CREATED -> CANCELLED`, enforced in both application services and PostgreSQL triggers.
+- **Atomic Idempotency** (`src/modules/idempotency/`): Database-enforced `UNIQUE (merchant_id, operation, idempotency_key)` with canonical SHA-256 payload fingerprinting (`201` replay with `X-Idempotent-Replayed: true`, or `409 Conflict` on payload mismatch).
+- **Double-Entry Ledger Accounting** (`src/modules/ledger/`, `src/modules/transactions/`): `ETB` integer minor units (`BIGINT`), `PROVIDER_CLEARING` (debit) and `MERCHANT_PAYABLE` (credit) postings, deferred balance constraint triggers, deterministic row locking, and append-only immutability triggers.
+- **Transaction-Scoped Audit Trail** (`src/modules/audit/`): Append-only `audit_logs` correlated with `X-Request-Id` inside the same ACID transaction.
+- **HTTP Pipeline & Config** (`src/infrastructure/`, `src/config/env.ts`): Fail-fast Joi config, bounded JSON parsing (`413`/`415`), request deadlines (`408`), rate limiting (`429`), structured JSON logging with redaction, and Swagger UI (`/docs`).
+
+## Endpoints (`v1.0.0`)
+| Method | Path | Auth / Scope | Purpose |
+|---|---|---|---|
+| `GET` | `/health/live` | Public | Process liveness (independent of PostgreSQL) |
+| `GET` | `/health/ready` | Public | Database readiness (`200` when up, `503` when unavailable) |
+| `GET` | `/openapi.json` | Public (non-prod) | OpenAPI 3.1.0 specification |
+| `GET` | `/docs` | Public (non-prod) | Swagger UI |
+| `POST` | `/api/v1/payments` | `X-API-Key` (`payments:write`) | Create & process a payment (requires `Idempotency-Key`) |
+| `GET` | `/api/v1/payments` | `X-API-Key` (`payments:read`) | List merchant payments (paginated) |
+| `GET` | `/api/v1/payments/{id}` | `X-API-Key` (`payments:read`) | Get a merchant payment by ID |
+| `POST` | `/api/v1/payments/{id}/cancel` | `X-API-Key` (`payments:write`) | Cancel a payment in `CREATED` state |
+| `GET` | `/api/v1/transactions` | `X-API-Key` (`transactions:read`) | List merchant financial transactions (paginated) |
+| `GET` | `/api/v1/transactions/{id}` | `X-API-Key` (`transactions:read`) | Get a merchant transaction by ID |
+| `GET` | `/api/v1/accounts` | `X-API-Key` (`accounts:read`) | List merchant ledger accounts (paginated) |
+| `GET` | `/api/v1/accounts/{id}/balance` | `X-API-Key` (`accounts:read`) | Derive account balance from posted ledger entries |
+| `GET` | `/api/v1/accounts/{id}/entries` | `X-API-Key` (`accounts:read`) | List posted ledger entries for an account |
 
 ## Quick Start
-1. Copy `.env.example` to `.env` and set required values.
-2. Start PostgreSQL and run migrations, or use Docker Compose:
-   ```bash
-   docker compose up --build
-   ```
-3. Local development scripts:
+
+### Option 1: Docker Compose (Recommended)
+Starts PostgreSQL 16 (with `payflow_migrator` and `payflow_app` roles initialized via `db/init/01-roles.sql`), runs SQL migrations, and starts the API on port `3000`:
+
+```bash
+docker compose up --build
+```
+
+### Option 2: Local Node.js 20 + PostgreSQL
+**Prerequisites:** Node.js `20.19.x` (`< 21`), npm `>= 10`, and a running PostgreSQL instance.
+
+1. Install dependencies and configure `.env`:
    ```bash
    npm install
-   npm run typecheck
-   npm run lint
-   npm run openapi:lint
-   npm run build
-   npm test
+   cp .env.example .env
+   ```
+   Update `DATABASE_URL`, `MIGRATION_DATABASE_URL`, and `JWT_SECRET` (32+ characters) in `.env`.
+
+2. Run database migrations:
+   ```bash
+   npm run migrate
    ```
 
+3. Provision a merchant, API key, and `ETB` payable ledger account:
+   ```bash
+   npm run provision -- --name "Acme Ethiopia"
+   ```
+   Save the printed `apiKey` and `payableAccountId`.
+
+4. Start the server:
+   ```bash
+   npm run build && npm start
+   # or for watch mode: npm run dev
+   ```
+
+## Quick Guide (`v1.0.0` API Walkthrough)
+
+Export your provisioned credentials:
+```bash
+export API_KEY="<printed-api-key>"
+export ACCOUNT_ID="<printed-payable-account-id>"
+```
+
+1. **Create a payment** (ETB `1000.00` = `100000` minor units):
+   ```bash
+   curl -s -X POST http://127.0.0.1:3000/api/v1/payments \
+     -H "Content-Type: application/json" \
+     -H "X-API-Key: $API_KEY" \
+     -H "Idempotency-Key: idem-order-001" \
+     -d '{"amount": 100000, "currency": "ETB", "reference": "order-001"}'
+   ```
+   - Re-sending the exact same request returns `201` with `X-Idempotent-Replayed: true` and no duplicate ledger posting.
+   - Re-sending `idem-order-001` with a different `amount` or `reference` returns `409 Conflict`.
+
+2. **Check account balance and ledger entries**:
+   ```bash
+   curl -s http://127.0.0.1:3000/api/v1/accounts/$ACCOUNT_ID/balance -H "X-API-Key: $API_KEY"
+   curl -s http://127.0.0.1:3000/api/v1/accounts/$ACCOUNT_ID/entries -H "X-API-Key: $API_KEY"
+   ```
+
+3. **Deterministic simulation prefixes** (for testing lifecycle paths):
+   - Default `reference` (e.g. `order-001`) -> `SUCCEEDED` + balanced receipt journal.
+   - `FAIL_*` (e.g. `FAIL_order-002`) -> `FAILED` (no receipt journal posted).
+   - `DEFER_*` (e.g. `DEFER_order-003`) -> remains `CREATED`, allowing cancellation via:
+     ```bash
+     curl -s -X POST http://127.0.0.1:3000/api/v1/payments/<payment-id>/cancel \
+       -H "X-API-Key: $API_KEY"
+     ```
+
+4. **Swagger UI & Verification**:
+   - Open `http://127.0.0.1:3000/docs` (or `http://127.0.0.1:3000/openapi.json`).
+   - Run all checks:
+     ```bash
+     npm run typecheck
+     npm run lint
+     npm run openapi:lint
+     npm test
+     ```
+     *(Set `TEST_DATABASE_URL` to target a specific PostgreSQL database for integration tests.)*
+
+## Documentation
+- Architecture Reference: [ARC-01-10-core-payment-engine.md](docs/arc/ARC-01-10-core-payment-engine.md)
+- Architecture Decision Records: `docs/adr/ADR-001` through `ADR-009`, `ADR-016`, `ADR-017`
+- OpenAPI Specification: [docs/openapi.yaml](docs/openapi.yaml)
+
 ## Limitations
-- This is the `v0.1.0` application foundation. No payment, ledger, or merchant provisioning routes are exposed yet (planned for `v1.0.0`).
-- Not a deployable real-money payment product.
+- Synthetic data and deterministic local simulation only; no live payment processing, external PSPs, refunds, settlement, webhooks, or regulatory readiness claims.
