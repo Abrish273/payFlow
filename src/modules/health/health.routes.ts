@@ -1,3 +1,4 @@
+import { getServiceMetadata } from '../../config/metadata';
 import type { DatabasePool } from '../../infrastructure/database/pool';
 import type { Router } from '../../infrastructure/http/router';
 import { sendJson } from '../../infrastructure/http/router';
@@ -10,11 +11,13 @@ export function registerHealthRoutes(
   router: Router,
   pool: Pick<DatabasePool, 'checkReadiness'>
 ): void {
+  const metadata = getServiceMetadata();
+
   router.get('/health/live', (ctx) => {
     sendJson(ctx.res, 200, {
       status: 'alive',
-      service: 'payflow-payment-engine',
-      version: '0.1.0',
+      service: metadata.name,
+      version: metadata.version,
       timestamp: new Date().toISOString()
     });
   });

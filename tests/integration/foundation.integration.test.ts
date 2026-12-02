@@ -87,7 +87,7 @@ describe('PayFlow v0.1.0 Foundation Integration', () => {
     };
     expect(body.status).toBe('alive');
     expect(body.service).toBe('payflow-payment-engine');
-    expect(body.version).toBe('0.1.0');
+    expect(body.version).toBe('1.0.0');
   });
 
   it('serves OpenAPI 3.1.0 JSON and Swagger UI matching documented routes', async () => {

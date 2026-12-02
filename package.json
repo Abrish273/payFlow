@@ -1,7 +1,7 @@
 {
   "name": "payflow-payment-engine",
-  "version": "0.1.0",
-  "description": "PayFlow Payment Engine - Application Foundation",
+  "version": "1.0.0",
+  "description": "PayFlow Core Payment Engine",
   "private": true,
   "engines": {
     "node": ">=20.19.0 <21.0.0",
