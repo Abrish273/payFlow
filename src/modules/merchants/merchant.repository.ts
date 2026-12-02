@@ -99,6 +99,38 @@ export async function insertApiKey(
 }
 
 /**
+ * Updates a merchant's status inside an active transaction.
+ */
+export async function updateMerchantStatus(
+  client: PoolClient,
+  merchantId: string,
+  status: MerchantStatus
+): Promise<MerchantRecord | null> {
+  const res = await client.query<{
+    id: string;
+    name: string;
+    status: MerchantStatus;
+    created_at: Date;
+    updated_at: Date;
+  }>(
+    `UPDATE merchants
+     SET status = $2, updated_at = NOW()
+     WHERE id = $1
+     RETURNING id, name, status, created_at, updated_at`,
+    [merchantId, status]
+  );
+  const row = res.rows[0];
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    status: row.status,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString()
+  };
+}
+
+/**
  * Revokes an API key by setting revoked_at.
  */
 export async function revokeApiKey(

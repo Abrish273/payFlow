@@ -1,9 +1,19 @@
 import crypto from 'node:crypto';
 import type { DatabasePool } from '../../infrastructure/database/pool';
 import { withTransaction } from '../../infrastructure/database/transaction';
+import { NotFoundError } from '../../shared/errors';
 import { recordAuditLog } from '../audit/audit.repository';
 import { hashApiKey } from '../auth/api-key';
-import { insertApiKey, insertMerchant, type MerchantRecord } from './merchant.repository';
+import { ensureMerchantPayableAccount } from '../ledger/ledger.service';
+import {
+  findMerchantById,
+  insertApiKey,
+  insertMerchant,
+  type MerchantRecord,
+  type MerchantStatus,
+  revokeApiKey,
+  updateMerchantStatus
+} from './merchant.repository';
 
 export const DEFAULT_MERCHANT_SCOPES = [
   'payments:write',
@@ -69,7 +79,6 @@ export async function provisionMerchant(
   return withTransaction(pool, async (client) => {
     const merchantId = crypto.randomUUID();
     const apiKeyId = crypto.randomUUID();
-    const payableAccountId = crypto.randomUUID();
 
     const merchant = await insertMerchant(client, {
       id: merchantId,
@@ -85,10 +94,10 @@ export async function provisionMerchant(
       scopes
     });
 
-    await client.query(
-      `INSERT INTO ledger_accounts (id, merchant_id, owner_type, account_type, currency, account_code)
-       VALUES ($1, $2, 'MERCHANT', 'MERCHANT_PAYABLE', 'ETB', $3)`,
-      [payableAccountId, merchantId, `merchant:${merchantId}:payable:ETB`]
+    const payableAccount = await ensureMerchantPayableAccount(
+      client,
+      merchantId,
+      'ETB'
     );
 
     await recordAuditLog(client, {
@@ -102,7 +111,7 @@ export async function provisionMerchant(
       metadata: {
         keyPrefix: generated.keyPrefix,
         scopes: [...scopes],
-        payableAccountId
+        payableAccountId: payableAccount.id
       }
     });
 
@@ -111,7 +120,82 @@ export async function provisionMerchant(
       apiKeyId,
       rawKey: generated.rawKey,
       keyPrefix: generated.keyPrefix,
-      payableAccountId
+      payableAccountId: payableAccount.id
     };
+  });
+}
+
+/**
+ * Revokes an active merchant API key and records an audit log entry.
+ */
+export async function revokeMerchantApiKey(
+  pool: Pick<DatabasePool, 'connect'>,
+  input: {
+    readonly merchantId: string;
+    readonly keyId: string;
+    readonly actorId: string;
+    readonly requestId?: string;
+  }
+): Promise<void> {
+  return withTransaction(pool, async (client) => {
+    const merchant = await findMerchantById(client, input.merchantId);
+    if (!merchant) {
+      throw new NotFoundError(`Merchant ${input.merchantId} not found`);
+    }
+
+    const revoked = await revokeApiKey(client, input.keyId);
+    if (!revoked) {
+      throw new NotFoundError(`Active API key ${input.keyId} not found`);
+    }
+
+    await recordAuditLog(client, {
+      actorType: 'admin',
+      actorId: input.actorId,
+      merchantId: input.merchantId,
+      action: 'API_KEY_REVOKED',
+      targetType: 'api_key',
+      targetId: input.keyId,
+      requestId: input.requestId ?? crypto.randomUUID()
+    });
+  });
+}
+
+/**
+ * Transitions a merchant's status (ACTIVE <-> SUSPENDED) with transactional audit logging.
+ */
+export async function setMerchantStatus(
+  pool: Pick<DatabasePool, 'connect'>,
+  input: {
+    readonly merchantId: string;
+    readonly status: MerchantStatus;
+    readonly actorId: string;
+    readonly requestId?: string;
+  }
+): Promise<MerchantRecord> {
+  return withTransaction(pool, async (client) => {
+    const updated = await updateMerchantStatus(
+      client,
+      input.merchantId,
+      input.status
+    );
+    if (!updated) {
+      throw new NotFoundError(`Merchant ${input.merchantId} not found`);
+    }
+
+    await recordAuditLog(client, {
+      actorType: 'admin',
+      actorId: input.actorId,
+      merchantId: input.merchantId,
+      action:
+        input.status === 'SUSPENDED'
+          ? 'MERCHANT_SUSPENDED'
+          : 'MERCHANT_ACTIVATED',
+      targetType: 'merchant',
+      targetId: input.merchantId,
+      requestId: input.requestId ?? crypto.randomUUID(),
+      metadata: { status: input.status }
+    });
+
+    return updated;
   });
 }

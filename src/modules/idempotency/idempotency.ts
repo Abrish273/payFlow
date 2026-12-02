@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { ConflictError } from '../../shared/errors';
+import {
+  findIdempotencyRecordForUpdate,
+  tryInsertIdempotencyClaim,
+  updateIdempotencyCompleted
+} from './idempotency.repository';
 
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) {
@@ -50,60 +55,29 @@ export async function claimIdempotencyKey(
     readonly requestFingerprint: string;
   }
 ): Promise<IdempotencyClaimResult> {
-  const recordId = crypto.randomUUID();
-
-  const inserted = await client.query<{ id: string }>(
-    `INSERT INTO idempotency_keys (
-       id, merchant_id, operation, idempotency_key, request_fingerprint, status
-     ) VALUES ($1, $2, $3, $4, $5, 'IN_PROGRESS')
-     ON CONFLICT (merchant_id, operation, idempotency_key) DO NOTHING
-     RETURNING id`,
-    [
-      recordId,
-      input.merchantId,
-      input.operation,
-      input.idempotencyKey,
-      input.requestFingerprint
-    ]
-  );
-
-  if (inserted.rows.length > 0) {
-    return { kind: 'claimed', recordId: inserted.rows[0]!.id };
+  const insertedId = await tryInsertIdempotencyClaim(client, input);
+  if (insertedId) {
+    return { kind: 'claimed', recordId: insertedId };
   }
 
-  const existingRes = await client.query<{
-    id: string;
-    request_fingerprint: string;
-    status: 'IN_PROGRESS' | 'COMPLETED';
-    response_status: number | null;
-    response_body: unknown;
-    resource_id: string | null;
-  }>(
-    `SELECT id, request_fingerprint, status, response_status, response_body, resource_id
-     FROM idempotency_keys
-     WHERE merchant_id = $1 AND operation = $2 AND idempotency_key = $3
-     FOR UPDATE`,
-    [input.merchantId, input.operation, input.idempotencyKey]
-  );
-
-  const existing = existingRes.rows[0];
+  const existing = await findIdempotencyRecordForUpdate(client, input);
   if (!existing) {
     // Concurrent claim rolled back; caller can retry or fail safely
     throw new ConflictError('Idempotency key contention; please retry');
   }
 
-  if (existing.request_fingerprint !== input.requestFingerprint) {
+  if (existing.requestFingerprint !== input.requestFingerprint) {
     throw new ConflictError(
       'Idempotency-Key was already used with a different request payload'
     );
   }
 
-  if (existing.status === 'COMPLETED' && existing.response_status !== null) {
+  if (existing.status === 'COMPLETED' && existing.responseStatus !== null) {
     return {
       kind: 'replayed',
-      statusCode: existing.response_status,
-      body: existing.response_body,
-      resourceId: existing.resource_id
+      statusCode: existing.responseStatus,
+      body: existing.responseBody,
+      resourceId: existing.resourceId
     };
   }
 
@@ -122,14 +96,5 @@ export async function completeIdempotencyKey(
     readonly resourceId: string;
   }
 ): Promise<void> {
-  await client.query(
-    `UPDATE idempotency_keys
-     SET status = 'COMPLETED',
-         response_status = $2,
-         response_body = $3::jsonb,
-         resource_id = $4,
-         updated_at = NOW()
-     WHERE id = $1`,
-    [input.id, input.responseStatus, JSON.stringify(input.responseBody), input.resourceId]
-  );
+  await updateIdempotencyCompleted(client, input);
 }

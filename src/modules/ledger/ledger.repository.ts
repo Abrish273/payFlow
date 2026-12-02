@@ -78,8 +78,8 @@ export async function upsertLedgerAccount(
 export async function lockLedgerAccountsForUpdate(
   client: PoolClient,
   sortedAccountIds: readonly string[]
-): Promise<Map<string, CurrencyCode>> {
-  const res = await client.query<{ id: string; currency: CurrencyCode }>(
+): Promise<Map<string, string>> {
+  const res = await client.query<{ id: string; currency: string }>(
     `SELECT id, currency
      FROM ledger_accounts
      WHERE id = ANY($1::uuid[])
@@ -88,7 +88,7 @@ export async function lockLedgerAccountsForUpdate(
     [sortedAccountIds]
   );
 
-  const map = new Map<string, CurrencyCode>();
+  const map = new Map<string, string>();
   for (const row of res.rows) {
     map.set(row.id, row.currency);
   }

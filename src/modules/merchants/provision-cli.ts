@@ -2,16 +2,31 @@ import { loadConfig } from '../../config/env';
 import { createDatabasePool } from '../../infrastructure/database/pool';
 import { provisionMerchant } from './merchant.service';
 
+function readArg(args: readonly string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag);
+  return idx >= 0 ? args[idx + 1] : undefined;
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const nameIdx = args.indexOf('--name');
-  const name = nameIdx >= 0 ? args[nameIdx + 1] : undefined;
+  const name = readArg(args, '--name');
+  const rawEnv = readArg(args, '--env') ?? 'test';
+  const rawScopes = readArg(args, '--scopes');
 
-  if (!name || name.trim().length === 0) {
-    process.stderr.write('Usage: npm run provision -- --name "Merchant Name"\n');
+  if (!name || name.trim().length === 0 || (rawEnv !== 'test' && rawEnv !== 'live')) {
+    process.stderr.write(
+      'Usage: npm run provision -- --name "Merchant Name" [--env test|live] [--scopes payments:write,payments:read]\n'
+    );
     process.exitCode = 1;
     return;
   }
+
+  const scopes = rawScopes
+    ? rawScopes
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+    : undefined;
 
   const config = loadConfig();
   const pool = createDatabasePool({
@@ -23,12 +38,17 @@ async function main(): Promise<void> {
   });
 
   try {
-    const result = await provisionMerchant(pool, { name: name.trim(), env: 'test' });
+    const result = await provisionMerchant(pool, {
+      name: name.trim(),
+      env: rawEnv,
+      ...(scopes && scopes.length > 0 ? { scopes } : {})
+    });
     process.stdout.write(
       JSON.stringify(
         {
           merchantId: result.merchant.id,
           name: result.merchant.name,
+          status: result.merchant.status,
           apiKey: result.rawKey,
           keyPrefix: result.keyPrefix,
           payableAccountId: result.payableAccountId
