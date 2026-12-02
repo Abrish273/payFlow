@@ -100,8 +100,10 @@ describe('PayFlow v0.1.0 Foundation Integration', () => {
       components: { securitySchemes: Record<string, unknown> };
     };
     expect(spec.openapi).toBe('3.1.0');
-    expect(spec.info.version).toBe('0.1.0');
-    expect(Object.keys(spec.paths)).toEqual(['/health/live', '/health/ready']);
+    expect(spec.info.version).toBe('1.0.0');
+    expect(Object.keys(spec.paths)).toEqual(
+      expect.arrayContaining(['/health/live', '/health/ready', '/api/v1/payments'])
+    );
     expect(spec.components.securitySchemes).toHaveProperty('MerchantKey');
     expect(spec.components.securitySchemes).toHaveProperty('AdminBearer');
 
