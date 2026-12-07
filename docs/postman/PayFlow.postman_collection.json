@@ -1,0 +1,193 @@
+{
+  "info": {
+    "name": "PayFlow Payment Engine",
+    "description": "PayFlow v1.0.0 local API checks. Provision a merchant and set apiKey and payableAccountId before running.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      { "key": "key", "value": "X-API-Key", "type": "string" },
+      { "key": "value", "value": "{{apiKey}}", "type": "string" },
+      { "key": "in", "value": "header", "type": "string" }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "for (const name of ['successIdempotencyKey', 'failureIdempotencyKey', 'deferredIdempotencyKey']) {",
+          "  if (!pm.collectionVariables.get(name)) {",
+          "    pm.collectionVariables.set(name, `postman-${name}-${pm.variables.replaceIn('{{$guid}}')}`);",
+          "  }",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:3000" },
+    { "key": "apiKey", "value": "" },
+    { "key": "payableAccountId", "value": "" },
+    { "key": "successIdempotencyKey", "value": "" },
+    { "key": "failureIdempotencyKey", "value": "" },
+    { "key": "deferredIdempotencyKey", "value": "" },
+    { "key": "successPaymentId", "value": "" },
+    { "key": "successTransactionId", "value": "" },
+    { "key": "deferredPaymentId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health and docs",
+      "item": [
+        {
+          "name": "Liveness",
+          "request": { "method": "GET", "url": "{{baseUrl}}/health/live", "auth": { "type": "noauth" } },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('returns alive', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('alive'); });"] } }]
+        },
+        {
+          "name": "Readiness",
+          "request": { "method": "GET", "url": "{{baseUrl}}/health/ready", "auth": { "type": "noauth" } },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('database is ready', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('ready'); });"] } }]
+        },
+        {
+          "name": "OpenAPI JSON",
+          "request": { "method": "GET", "url": "{{baseUrl}}/openapi.json", "auth": { "type": "noauth" } },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('serves the OpenAPI contract', () => { const body = pm.response.json(); pm.response.to.have.status(200); pm.expect(body.openapi).to.eql('3.1.0'); pm.expect(body.paths).to.have.property('/api/v1/payments'); });"] } }]
+        },
+        {
+          "name": "Swagger UI",
+          "request": { "method": "GET", "url": "{{baseUrl}}/docs", "auth": { "type": "noauth" } },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('serves Swagger UI', () => { pm.response.to.have.status(200); pm.expect(pm.response.text()).to.include('SwaggerUIBundle'); });"] } }]
+        },
+        {
+          "name": "Swagger CSS asset",
+          "request": { "method": "GET", "url": "{{baseUrl}}/docs/assets/swagger-ui.css", "auth": { "type": "noauth" } },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('serves an allowlisted docs asset', () => { pm.response.to.have.status(200); pm.expect(pm.response.headers.get('Content-Type')).to.include('text/css'); });"] } }]
+        }
+      ]
+    },
+    {
+      "name": "Payments",
+      "item": [
+        {
+          "name": "Create successful payment",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{successIdempotencyKey}}" }],
+            "body": { "mode": "raw", "raw": "{\n  \"amount\": 100000,\n  \"currency\": \"ETB\",\n  \"reference\": \"postman-success-order\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/v1/payments"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('creates a successful payment', () => { const body = pm.response.json(); pm.response.to.have.status(201); pm.expect(body.status).to.eql('SUCCEEDED'); pm.collectionVariables.set('successPaymentId', body.id); pm.collectionVariables.set('successTransactionId', body.transactionId); });"] } }]
+        },
+        {
+          "name": "Replay successful payment",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{successIdempotencyKey}}" }],
+            "body": { "mode": "raw", "raw": "{\n  \"amount\": 100000,\n  \"currency\": \"ETB\",\n  \"reference\": \"postman-success-order\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/v1/payments"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('replays without duplicating the payment', () => { pm.response.to.have.status(201); pm.expect(pm.response.headers.get('X-Idempotent-Replayed')).to.eql('true'); pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('successPaymentId')); });"] } }]
+        },
+        {
+          "name": "Idempotency payload mismatch",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{successIdempotencyKey}}" }],
+            "body": { "mode": "raw", "raw": "{\n  \"amount\": 100001,\n  \"currency\": \"ETB\",\n  \"reference\": \"postman-success-order\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/v1/payments"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('rejects a changed idempotent payload', () => { pm.response.to.have.status(409); pm.expect(pm.response.json().error.code).to.eql('CONFLICT'); });"] } }]
+        },
+        {
+          "name": "Create failed payment",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{failureIdempotencyKey}}" }],
+            "body": { "mode": "raw", "raw": "{\n  \"amount\": 25000,\n  \"currency\": \"ETB\",\n  \"reference\": \"FAIL_postman-order\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/v1/payments"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('records simulated failure', () => { const body = pm.response.json(); pm.response.to.have.status(201); pm.expect(body.status).to.eql('FAILED'); pm.expect(body.failureCode).to.eql('SIMULATED_DECLINE'); });"] } }]
+        },
+        {
+          "name": "Create deferred payment",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }, { "key": "Idempotency-Key", "value": "{{deferredIdempotencyKey}}" }],
+            "body": { "mode": "raw", "raw": "{\n  \"amount\": 50000,\n  \"currency\": \"ETB\",\n  \"reference\": \"DEFER_postman-order\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/v1/payments"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('leaves payment available for cancellation', () => { const body = pm.response.json(); pm.response.to.have.status(201); pm.expect(body.status).to.eql('CREATED'); pm.collectionVariables.set('deferredPaymentId', body.id); });"] } }]
+        },
+        {
+          "name": "Cancel deferred payment",
+          "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/payments/{{deferredPaymentId}}/cancel" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('cancels the deferred payment', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().status).to.eql('CANCELLED'); });"] } }]
+        },
+        {
+          "name": "List payments",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/payments?limit=20&offset=0" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('returns paginated payments', () => { const body = pm.response.json(); pm.response.to.have.status(200); pm.expect(body).to.have.property('data'); pm.expect(body.pagination.limit).to.eql(20); });"] } }]
+        },
+        {
+          "name": "Get successful payment",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/payments/{{successPaymentId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('gets payment by ID', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('successPaymentId')); });"] } }]
+        }
+      ]
+    },
+    {
+      "name": "Transactions",
+      "item": [
+        {
+          "name": "List transactions",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/transactions?limit=20&offset=0" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('returns paginated transactions', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.have.property('pagination'); });"] } }]
+        },
+        {
+          "name": "Get successful transaction",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/transactions/{{successTransactionId}}" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('gets transaction by ID', () => { pm.response.to.have.status(200); pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('successTransactionId')); });"] } }]
+        }
+      ]
+    },
+    {
+      "name": "Ledger",
+      "item": [
+        {
+          "name": "List accounts",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/accounts?limit=20&offset=0" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('returns merchant ledger accounts', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.have.property('data'); });"] } }]
+        },
+        {
+          "name": "Get payable account balance",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/accounts/{{payableAccountId}}/balance" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('returns a derived balance', () => { const body = pm.response.json(); pm.response.to.have.status(200); pm.expect(body.accountId).to.eql(pm.collectionVariables.get('payableAccountId')); pm.expect(body.creditsTotal).to.be.a('number'); });"] } }]
+        },
+        {
+          "name": "List payable account entries",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/accounts/{{payableAccountId}}/entries?limit=20&offset=0" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('returns paginated ledger entries', () => { pm.response.to.have.status(200); pm.expect(pm.response.json()).to.have.property('pagination'); });"] } }]
+        }
+      ]
+    },
+    {
+      "name": "Expected errors",
+      "item": [
+        {
+          "name": "Reject invalid pagination",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/payments?limit=0" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('rejects out-of-range pagination', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR'); });"] } }]
+        },
+        {
+          "name": "Reject missing API key",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/payments", "auth": { "type": "noauth" } },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('requires an API key', () => { pm.response.to.have.status(401); pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED'); });"] } }]
+        }
+      ]
+    }
+  ]
+}

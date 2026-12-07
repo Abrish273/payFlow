@@ -129,6 +129,12 @@ describe('PayFlow v0.1.0 Foundation Integration', () => {
     expect(first.applied.length + first.skipped.length).toBeGreaterThanOrEqual(1);
     expect(second.applied).toHaveLength(0);
     expect(second.skipped).toContain('001_init_foundation.sql');
+    expect(second.skipped).toContain('003_remove_static_foundation_data.sql');
+
+    const foundationTable = await pool.query<{ removed: boolean }>(
+      "SELECT to_regclass('public.foundation_metadata') IS NULL AS removed"
+    );
+    expect(foundationTable.rows[0]?.removed).toBe(true);
 
     const readyRes = await fetch(`${baseUrl}/health/ready`);
     expect(readyRes.status).toBe(200);
